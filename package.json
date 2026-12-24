@@ -1,0 +1,51 @@
+{
+  "name": "todostuslibros-cli",
+  "version": "0.1.0",
+  "description": "CLI open source y agent-friendly (solo lectura) para consultar libros, disponibilidad en librerías independientes y directorio de librerías en TodosTusLibros.com",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/juanma-wp/todostuslibros-cli.git"
+  },
+  "homepage": "https://github.com/juanma-wp/todostuslibros-cli#readme",
+  "bin": {
+    "ttl": "./dist/cli.js",
+    "ttl-mcp": "./dist/mcp.js"
+  },
+  "files": [
+    "dist",
+    "AI.txt",
+    "skills",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc && chmod +x dist/cli.js dist/mcp.js",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "dev": "tsx src/cli.ts"
+  },
+  "keywords": [
+    "todostuslibros",
+    "libros",
+    "librerias",
+    "cegal",
+    "cli",
+    "ai-agents",
+    "isbn"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "cheerio": "^1.0.0",
+    "commander": "^13.1.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0"
+  }
+}
