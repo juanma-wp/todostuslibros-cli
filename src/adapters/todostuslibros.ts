@@ -9,6 +9,7 @@ import {
 import {
   findProvinceByName,
   findProvinceByPostalCode,
+  isbnsEquivalent,
   normalizeIsbn,
   normalizePostalCode,
   normalizeText,
@@ -523,6 +524,24 @@ export function parseBookstoresHtml(
   };
 }
 
+export function findSearchResultByIsbn(results: Book[], requestedIsbn: string): Book {
+  const match = results.find((book) => book.isbn && isbnsEquivalent(requestedIsbn, book.isbn));
+  if (!match) {
+    throw new CliError("NOT_FOUND", `No se encontró ningún libro con ISBN ${requestedIsbn}.`, {
+      details: { isbn: requestedIsbn },
+    });
+  }
+  return match;
+}
+
+function assertResolvedBookIsbn(requestedIsbn: string, resolvedIsbn: string): void {
+  if (!resolvedIsbn || !isbnsEquivalent(requestedIsbn, resolvedIsbn)) {
+    throw new CliError("NOT_FOUND", `No se encontró ningún libro con ISBN ${requestedIsbn}.`, {
+      details: { isbn: requestedIsbn, resolvedIsbn: resolvedIsbn || null },
+    });
+  }
+}
+
 export class TodosTusLibrosAdapter {
   public readonly http: PoliteHttpClient;
 
@@ -590,6 +609,7 @@ export class TodosTusLibrosAdapter {
 
     if (res.finalUrl.includes("/libros/")) {
       const book = parseBookDetailHtml(res.html, res.finalUrl);
+      assertResolvedBookIsbn(isbn, book.isbn);
       return {
         book,
         fromCache: res.fromCache,
@@ -598,14 +618,9 @@ export class TodosTusLibrosAdapter {
       };
     }
 
-    // Fallback: search page returned list instead of redirect — find matching ISBN
+    // Fallback: search page returned list instead of redirect — match the requested ISBN only
     const searchParsed = parseSearchHtml(res.html, isbn, 12);
-    const match = searchParsed.results.find((b) => b.isbn === isbn) ?? searchParsed.results[0];
-    if (!match) {
-      throw new CliError("NOT_FOUND", `No se encontró ningún libro con ISBN ${isbn}.`, {
-        details: { isbn },
-      });
-    }
+    const match = findSearchResultByIsbn(searchParsed.results, isbn);
 
     const detailRes = await this.http.fetchHtml(match.url, {
       noCache: options.noCache,
@@ -613,6 +628,7 @@ export class TodosTusLibrosAdapter {
       requireSession: options.requireSession,
     });
     const book = parseBookDetailHtml(detailRes.html, detailRes.finalUrl);
+    assertResolvedBookIsbn(isbn, book.isbn);
     return {
       book,
       fromCache: detailRes.fromCache,
@@ -632,6 +648,7 @@ export class TodosTusLibrosAdapter {
 
     // Fetch book metadata (cached when possible) so we have title, buyUrl, and hyphenated ISBN
     const bookLookup = await this.getByIsbn(isbn, { noCache: options.noCache });
+    assertResolvedBookIsbn(isbn, bookLookup.book.isbn);
     const isbnFormatted = bookLookup.book.isbnFormatted || isbn;
 
     const stockRes = await this.http.postJsonCached<RawStockItem[]>(

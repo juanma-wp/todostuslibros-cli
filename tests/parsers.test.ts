@@ -24,7 +24,8 @@ const fixture = (name: string) => readFileSync(join(__dirname, "fixtures", name)
 test("normalizeIsbn handles hyphens, spaces, ISBN-10/13 and rejects invalid input", () => {
   assert.equal(normalizeIsbn("978-84-204-1214-6"), "9788420412146");
   assert.equal(normalizeIsbn(" 978 84 204 1214 6 "), "9788420412146");
-  assert.equal(normalizeIsbn("84-204-1214-x"), "842041214X");
+  assert.equal(normalizeIsbn("84-204-1214-7"), "8420412147");
+  assert.equal(normalizeIsbn("0-9752298-0-X"), "097522980X");
   assert.throws(() => normalizeIsbn("12345"), (err: unknown) => {
     return err instanceof CliError && err.code === "INVALID_ISBN";
   });
