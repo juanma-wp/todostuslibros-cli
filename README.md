@@ -1,6 +1,6 @@
 # todostuslibros-cli (`ttl`)
 
-CLI open source y *agent-friendly* (inspirada en [PressShip](https://pressship.org/)) para consultar libros, fichas por ISBN, disponibilidad en librerías físicas y directorio de librerías independientes en [TodosTusLibros.com](https://www.todostuslibros.com/).
+CLI open source y *agent-friendly* para consultar libros, fichas por ISBN, disponibilidad en librerías físicas y directorio de librerías independientes en [TodosTusLibros.com](https://www.todostuslibros.com/).
 
 > **Aviso importante:** Este proyecto es una herramienta independiente de código abierto y **no está afiliado ni respaldado por CEGAL ni por TodosTusLibros.com**. Funciona únicamente en **modo local y de solo lectura**, con caché en disco y pausa obligatoria (≥ 1 s) entre peticiones en vivo. No automatiza inicios de sesión, carritos ni pagos: siempre devuelve el enlace directo para comprar o reservar en la librería independiente.
 
