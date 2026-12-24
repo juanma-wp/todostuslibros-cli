@@ -10,7 +10,8 @@
   },
   "homepage": "https://github.com/juanma-wp/todostuslibros-cli#readme",
   "bin": {
-    "ttl": "./dist/cli.js"
+    "ttl": "./dist/cli.js",
+    "ttl-mcp": "./dist/mcp.js"
   },
   "files": [
     "dist",
@@ -22,7 +23,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "tsc && chmod +x dist/cli.js",
+    "build": "tsc && chmod +x dist/cli.js dist/mcp.js",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "dev": "tsx src/cli.ts"
@@ -37,8 +38,10 @@
     "isbn"
   ],
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "cheerio": "^1.0.0",
-    "commander": "^13.1.0"
+    "commander": "^13.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

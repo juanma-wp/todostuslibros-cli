@@ -9,6 +9,7 @@ CLI open source y *agent-friendly* (inspirada en [PressShip](https://pressship.o
 - **Solo lectura y uso responsable:** User-Agent identificable, rate limit obligatorio (≥ 1000 ms entre peticiones en vivo) y caché local en `~/.cache/todostuslibros-cli` (1 h para fichas/búsquedas/librerías, 15 min para stock).
 - **Pensada para humanos y agentes de IA:** salida legible por defecto y contrato JSON determinista con `--json` (incluyendo errores estructurados por `stderr`).
 - **Incluye capa para agentes:** runbook en texto plano (`AI.txt`) y skill instalable (`skills/todostuslibros/SKILL.md`).
+- **Servidor MCP stdio (`ttl-mcp`):** expone 5 herramientas de solo lectura — `search_books`, `get_book_by_isbn`, `check_book_stock`, `find_bookstores` y `doctor`.
 - **HTTP plano puro:** rápida, sin navegador headless ni dependencias pesadas.
 
 ## Instalación y desarrollo local
@@ -28,11 +29,12 @@ node dist/cli.js doctor
 npm run dev -- isbn 9788420412146
 ```
 
-O enlazar el comando `ttl` en local:
+O enlazar los comandos `ttl` y `ttl-mcp` en local:
 
 ```bash
 npm link
 ttl --help
+ttl-mcp
 ```
 
 ## Comandos
@@ -86,10 +88,21 @@ ttl doctor --json
 | `TTL_CACHE_DIR` | Directorio de caché local en disco | `~/.cache/todostuslibros-cli` |
 | `TTL_RATE_LIMIT_MS` | Pausa mínima en ms entre peticiones en vivo (mínimo forzado: `1000`) | `1000` |
 
+## Servidor MCP (`ttl-mcp`)
+
+Tras `npm run build`, arranca el servidor MCP por stdio con `ttl-mcp` (o `node dist/mcp.js`). Herramientas de solo lectura:
+
+- `search_books` — busca libros por título, autor, palabras clave o ISBN
+- `get_book_by_isbn` — ficha completa de un libro
+- `check_book_stock` — disponibilidad en librerías físicas
+- `find_bookstores` — directorio de librerías independientes
+- `doctor` — conectividad, caché local y rate limit
+
 ## Uso con agentes de IA
 
 - Consulta [`AI.txt`](./AI.txt) para el runbook completo en texto plano.
 - Instala la skill [`skills/todostuslibros/SKILL.md`](./skills/todostuslibros/SKILL.md) en tu agente compatible.
+- Conecta el servidor MCP stdio `ttl-mcp` para usar las 5 herramientas de solo lectura.
 
 ## Tests
 
