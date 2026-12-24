@@ -6,9 +6,9 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/juanma-wp/todostuslibros-cli.git"
+    "url": "git+https://github.com/juanmaguitar/todostuslibros-cli.git"
   },
-  "homepage": "https://github.com/juanma-wp/todostuslibros-cli#readme",
+  "homepage": "https://github.com/juanmaguitar/todostuslibros-cli#readme",
   "bin": {
     "ttl": "./dist/cli.js",
     "ttl-mcp": "./dist/mcp.js"
