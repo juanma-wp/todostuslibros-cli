@@ -1,20 +1,11 @@
 import * as cheerio from "cheerio";
 import {
-  BASE_URL,
-  CLI_VERSION,
-  DEFAULT_TTL_HTML_MS,
-  DEFAULT_TTL_STOCK_MS,
+  DEFAULT_CACHE_HTML_MS,
+  DEFAULT_CACHE_STOCK_MS,
   PoliteHttpClient,
-} from "../core/http.js";
-import {
-  findProvinceByName,
-  findProvinceByPostalCode,
-  isbnsEquivalent,
-  normalizeIsbn,
-  normalizePostalCode,
-  normalizeText,
-} from "../core/provinces.js";
-import { BOOK_SELECTORS, BOOKSTORE_SELECTORS, SEARCH_SELECTORS } from "../core/selectors.js";
+} from "../../core/http.js";
+import { isbnsEquivalent, normalizeIsbn } from "../../core/isbn.js";
+import { normalizeText } from "../../core/text.js";
 import {
   Book,
   BookDetail,
@@ -22,11 +13,28 @@ import {
   BookstoreSearchResult,
   BookstoreStock,
   CliError,
-  DoctorReport,
   SearchResult,
+  SourceDoctorReport,
   StockMatchLevel,
   StockResult,
-} from "../core/types.js";
+} from "../../core/types.js";
+import type {
+  BookstoreAdapter,
+  BookstoreListOptions,
+  IsbnLookupOptions,
+  SearchOptions,
+  StockOptions,
+} from "../types.js";
+import {
+  coversSpanishPostalCode,
+  findProvinceByName,
+  findProvinceByPostalCode,
+  normalizePostalCode,
+} from "./provinces.js";
+import { BOOK_SELECTORS, BOOKSTORE_SELECTORS, SEARCH_SELECTORS } from "./selectors.js";
+
+export const SOURCE_ID = "todostuslibros";
+export const BASE_URL = "https://www.todostuslibros.com";
 
 export interface RawStockItem {
   bookshop_id: number;
@@ -143,6 +151,7 @@ export function parseSearchHtml(
     const coverUrl = normalizeUrl(item.find(SEARCH_SELECTORS.coverImg).first().attr("src"));
 
     results.push({
+      source: SOURCE_ID,
       title,
       authors,
       publisher,
@@ -158,7 +167,7 @@ export function parseSearchHtml(
   });
 
   return {
-    source: "todostuslibros",
+    source: SOURCE_ID,
     query,
     totalEstimate,
     totalText,
@@ -172,7 +181,7 @@ export function parseBookDetailHtml(html: string, url: string): BookDetail {
 
   const title = cleanText($(BOOK_SELECTORS.title).first().text());
   if (!title) {
-    throw new CliError("PARSE_ERROR", "No se pudo extraer el título de la ficha del libro.", {
+    throw new CliError("PARSE_ERROR", "Could not extract the book title from the detail page.", {
       details: { url },
     });
   }
@@ -266,6 +275,7 @@ export function parseBookDetailHtml(html: string, url: string): BookDetail {
   const pages = pagesRaw ? Number.parseInt(pagesRaw.replace(/\D/g, ""), 10) || null : null;
 
   return {
+    source: SOURCE_ID,
     title,
     subtitle,
     authors: [...authorSet],
@@ -298,10 +308,10 @@ export function parseBookDetailHtml(html: string, url: string): BookDetail {
 }
 
 export interface StockFilterOptions {
-  cp?: string;
-  ciudad?: string;
-  provincia?: string;
-  strictCp?: boolean;
+  postalCode?: string;
+  city?: string;
+  province?: string;
+  strictPostalCode?: boolean;
   limit?: number;
 }
 
@@ -319,10 +329,10 @@ export function parseStockResponse(
   context: { isbn: string; isbnFormatted: string; title: string | null; bookUrl: string },
   filters: StockFilterOptions = {}
 ): Omit<StockResult, "fromCache"> {
-  const cp = filters.cp ? normalizePostalCode(filters.cp) : null;
-  const ciudad = filters.ciudad ? cleanText(filters.ciudad) : null;
-  const provincia = filters.provincia ? cleanText(filters.provincia) : null;
-  const strictCp = Boolean(filters.strictCp);
+  const cp = filters.postalCode ? normalizePostalCode(filters.postalCode) : null;
+  const ciudad = filters.city ? cleanText(filters.city) : null;
+  const provincia = filters.province ? cleanText(filters.province) : null;
+  const strictCp = Boolean(filters.strictPostalCode);
   const limit = filters.limit ?? 20;
 
   const cpPrefix3 = cp ? cp.slice(0, 3) : null;
@@ -382,6 +392,7 @@ export function parseStockResponse(
     const availabilityLabel = isDelayed ? "Disponible en 2-3 días" : "Disponible hoy";
 
     matched.push({
+      source: SOURCE_ID,
       bookshopId: item.bookshop_id,
       sinliId: item.clientesinli,
       name: cleanText(item.nombre) || "Librería sin nombre",
@@ -420,16 +431,16 @@ export function parseStockResponse(
   const sliced = matched.slice(0, limit);
 
   return {
-    source: "todostuslibros",
+    source: SOURCE_ID,
     isbn: context.isbn,
     isbnFormatted: context.isbnFormatted,
     title: context.title,
     bookUrl: context.bookUrl,
     filters: {
-      cp,
-      ciudad,
-      provincia,
-      strictCp,
+      postalCode: cp,
+      city: ciudad,
+      province: provincia,
+      strictPostalCode: strictCp,
     },
     totalBookshopsSpain: rawItems.length,
     matchedCount: matched.length,
@@ -440,17 +451,17 @@ export function parseStockResponse(
 export function parseBookstoresHtml(
   html: string,
   filters: {
-    cp?: string | null;
-    ciudad?: string | null;
-    provincia?: string | null;
+    postalCode?: string | null;
+    city?: string | null;
+    province?: string | null;
     provinceId?: number | null;
-    query?: string | null;
+    name?: string | null;
     limit?: number;
   } = {}
 ): Omit<BookstoreSearchResult, "fromCache"> {
   const $ = cheerio.load(html);
   const pageTitle = cleanText($(BOOKSTORE_SELECTORS.pageTitle).first().text()) || null;
-  const ciudadNeedle = filters.ciudad ? normalizeText(filters.ciudad) : null;
+  const ciudadNeedle = filters.city ? normalizeText(filters.city) : null;
   const limit = filters.limit ?? 30;
 
   const bookstores: Bookstore[] = [];
@@ -499,6 +510,7 @@ export function parseBookstoresHtml(
     }
 
     bookstores.push({
+      source: SOURCE_ID,
       id,
       name,
       address,
@@ -510,13 +522,13 @@ export function parseBookstoresHtml(
   });
 
   return {
-    source: "todostuslibros",
+    source: SOURCE_ID,
     filters: {
-      cp: filters.cp ?? null,
-      ciudad: filters.ciudad ?? null,
-      provincia: filters.provincia ?? null,
+      postalCode: filters.postalCode ?? null,
+      city: filters.city ?? null,
+      province: filters.province ?? null,
       provinceId: filters.provinceId ?? null,
-      query: filters.query ?? null,
+      name: filters.name ?? null,
     },
     pageTitle,
     count: bookstores.length,
@@ -527,7 +539,7 @@ export function parseBookstoresHtml(
 export function findSearchResultByIsbn(results: Book[], requestedIsbn: string): Book {
   const match = results.find((book) => book.isbn && isbnsEquivalent(requestedIsbn, book.isbn));
   if (!match) {
-    throw new CliError("NOT_FOUND", `No se encontró ningún libro con ISBN ${requestedIsbn}.`, {
+    throw new CliError("NOT_FOUND", `No book found with ISBN ${requestedIsbn}.`, {
       details: { isbn: requestedIsbn },
     });
   }
@@ -536,38 +548,50 @@ export function findSearchResultByIsbn(results: Book[], requestedIsbn: string): 
 
 function assertResolvedBookIsbn(requestedIsbn: string, resolvedIsbn: string): void {
   if (!resolvedIsbn || !isbnsEquivalent(requestedIsbn, resolvedIsbn)) {
-    throw new CliError("NOT_FOUND", `No se encontró ningún libro con ISBN ${requestedIsbn}.`, {
+    throw new CliError("NOT_FOUND", `No book found with ISBN ${requestedIsbn}.`, {
       details: { isbn: requestedIsbn, resolvedIsbn: resolvedIsbn || null },
     });
   }
 }
 
-export class TodosTusLibrosAdapter {
+export class TodosTusLibrosAdapter implements BookstoreAdapter {
+  public readonly id = SOURCE_ID;
+  public readonly name = "TodosTusLibros";
+  public readonly homepage = BASE_URL;
+  public readonly countries = ["ES"];
+  public readonly capabilities = {
+    search: true,
+    isbn: true,
+    stock: true,
+    bookstores: true,
+  };
   public readonly http: PoliteHttpClient;
 
   constructor(http?: PoliteHttpClient) {
     this.http = http ?? new PoliteHttpClient();
   }
 
-  async search(
-    query: string,
-    options: { limit?: number; noCache?: boolean } = {}
-  ): Promise<SearchResult> {
+  coversPostalCode(postalCode: string): boolean {
+    return coversSpanishPostalCode(postalCode);
+  }
+
+  async search(query: string, options: SearchOptions = {}): Promise<SearchResult> {
     const trimmed = cleanText(query);
     if (!trimmed) {
-      throw new CliError("INVALID_ARGUMENT", "La consulta de búsqueda no puede estar vacía.");
+      throw new CliError("INVALID_ARGUMENT", "Search query cannot be empty.");
     }
     const limit = Math.max(1, Math.min(options.limit ?? 10, 50));
     const url = `${BASE_URL}/busquedas?keyword=${encodeURIComponent(trimmed)}`;
     const res = await this.http.fetchHtml(url, {
       noCache: options.noCache,
-      ttlMs: DEFAULT_TTL_HTML_MS,
+      ttlMs: DEFAULT_CACHE_HTML_MS,
     });
 
     // If TodosTusLibros redirected directly to a book detail page (e.g. exact ISBN search)
     if (res.finalUrl.includes("/libros/")) {
       const detail = parseBookDetailHtml(res.html, res.finalUrl);
       const book: Book = {
+        source: SOURCE_ID,
         title: detail.title,
         authors: detail.authors,
         publisher: detail.publisher,
@@ -581,10 +605,10 @@ export class TodosTusLibrosAdapter {
         url: detail.url,
       };
       return {
-        source: "todostuslibros",
+        source: SOURCE_ID,
         query: trimmed,
         totalEstimate: 1,
-        totalText: "1 resultado (redirección directa a ficha)",
+        totalText: "1 result (direct redirect to book page)",
         count: 1,
         fromCache: res.fromCache,
         results: [book],
@@ -592,18 +616,23 @@ export class TodosTusLibrosAdapter {
     }
 
     const parsed = parseSearchHtml(res.html, trimmed, limit);
+    if (parsed.results.length === 0 && !parsed.totalText) {
+      throw new CliError("PARSE_ERROR", "Search page did not match expected TodosTusLibros selectors.", {
+        details: { url, source: SOURCE_ID },
+      });
+    }
     return { ...parsed, fromCache: res.fromCache };
   }
 
   async getByIsbn(
     rawIsbn: string,
-    options: { noCache?: boolean; requireSession?: boolean } = {}
+    options: IsbnLookupOptions & { requireSession?: boolean } = {}
   ): Promise<{ book: BookDetail; fromCache: boolean; cookies: string; csrfToken: string | null }> {
     const isbn = normalizeIsbn(rawIsbn);
     const searchUrl = `${BASE_URL}/busquedas?keyword=${encodeURIComponent(isbn)}`;
     const res = await this.http.fetchHtml(searchUrl, {
       noCache: options.noCache,
-      ttlMs: DEFAULT_TTL_HTML_MS,
+      ttlMs: DEFAULT_CACHE_HTML_MS,
       requireSession: options.requireSession,
     });
 
@@ -624,7 +653,7 @@ export class TodosTusLibrosAdapter {
 
     const detailRes = await this.http.fetchHtml(match.url, {
       noCache: options.noCache,
-      ttlMs: DEFAULT_TTL_HTML_MS,
+      ttlMs: DEFAULT_CACHE_HTML_MS,
       requireSession: options.requireSession,
     });
     const book = parseBookDetailHtml(detailRes.html, detailRes.finalUrl);
@@ -637,13 +666,10 @@ export class TodosTusLibrosAdapter {
     };
   }
 
-  async getStock(
-    rawIsbn: string,
-    options: StockFilterOptions & { noCache?: boolean } = {}
-  ): Promise<StockResult> {
+  async getStock(rawIsbn: string, options: StockOptions = {}): Promise<StockResult> {
     const isbn = normalizeIsbn(rawIsbn);
-    if (options.cp) {
-      normalizePostalCode(options.cp);
+    if (options.postalCode) {
+      normalizePostalCode(options.postalCode);
     }
 
     // Fetch book metadata (cached when possible) so we have title, buyUrl, and hyphenated ISBN
@@ -657,7 +683,7 @@ export class TodosTusLibrosAdapter {
       {
         cacheKey: `STOCK:${isbnFormatted}`,
         noCache: options.noCache,
-        ttlMs: DEFAULT_TTL_STOCK_MS,
+        ttlMs: DEFAULT_CACHE_STOCK_MS,
         getSession: async () => {
           if (bookLookup.cookies && bookLookup.csrfToken) {
             return {
@@ -679,7 +705,7 @@ export class TodosTusLibrosAdapter {
     );
 
     if (!Array.isArray(stockRes.data)) {
-      throw new CliError("PARSE_ERROR", "La respuesta de disponibilidad no es una lista JSON.");
+      throw new CliError("PARSE_ERROR", "Stock response is not a JSON list.");
     }
 
     const parsed = parseStockResponse(
@@ -696,39 +722,30 @@ export class TodosTusLibrosAdapter {
     return { ...parsed, fromCache: stockRes.fromCache };
   }
 
-  async findBookstores(
-    options: {
-      cp?: string;
-      ciudad?: string;
-      provincia?: string;
-      query?: string;
-      limit?: number;
-      noCache?: boolean;
-    } = {}
-  ): Promise<BookstoreSearchResult> {
+  async listBookstores(options: BookstoreListOptions = {}): Promise<BookstoreSearchResult> {
     let cp: string | null = null;
     let provinceId: number | null = null;
-    let resolvedProvinceName: string | null = options.provincia ?? null;
+    let resolvedProvinceName: string | null = options.province ?? null;
 
-    if (options.cp) {
-      cp = normalizePostalCode(options.cp);
+    if (options.postalCode) {
+      cp = normalizePostalCode(options.postalCode);
       const prov = findProvinceByPostalCode(cp);
       if (!prov) {
         throw new CliError(
           "INVALID_ARGUMENT",
-          `No se reconoce la provincia para el código postal "${cp}".`,
-          { details: { cp } }
+          `No Spanish province matches postal code "${cp}".`,
+          { details: { postalCode: cp } }
         );
       }
       provinceId = prov.id;
       resolvedProvinceName = prov.name;
-    } else if (options.provincia) {
-      const prov = findProvinceByName(options.provincia);
+    } else if (options.province) {
+      const prov = findProvinceByName(options.province);
       if (!prov) {
         throw new CliError(
           "INVALID_ARGUMENT",
-          `No se encontró la provincia "${options.provincia}".`,
-          { details: { provincia: options.provincia } }
+          `Province "${options.province}" was not found.`,
+          { details: { province: options.province } }
         );
       }
       provinceId = prov.id;
@@ -736,7 +753,7 @@ export class TodosTusLibrosAdapter {
     }
 
     const params = new URLSearchParams();
-    if (options.query) params.set("name", cleanText(options.query));
+    if (options.name) params.set("name", cleanText(options.name));
     if (provinceId !== null) params.set("province_id", String(provinceId));
 
     const qs = params.toString();
@@ -744,55 +761,96 @@ export class TodosTusLibrosAdapter {
 
     const res = await this.http.fetchHtml(url, {
       noCache: options.noCache,
-      ttlMs: DEFAULT_TTL_HTML_MS,
+      ttlMs: DEFAULT_CACHE_HTML_MS,
     });
 
     const parsed = parseBookstoresHtml(res.html, {
-      cp,
-      ciudad: options.ciudad ?? null,
-      provincia: resolvedProvinceName,
+      postalCode: cp,
+      city: options.city ?? null,
+      province: resolvedProvinceName,
       provinceId,
-      query: options.query ?? null,
+      name: options.name ?? null,
       limit: options.limit ?? 30,
     });
+
+    if (parsed.bookstores.length === 0 && !parsed.pageTitle) {
+      throw new CliError("PARSE_ERROR", "Bookstore directory page did not match expected selectors.", {
+        details: { url, source: SOURCE_ID },
+      });
+    }
 
     return { ...parsed, fromCache: res.fromCache };
   }
 
-  async doctor(): Promise<DoctorReport> {
+  async doctor(): Promise<SourceDoctorReport> {
     const start = Date.now();
     let connOk = false;
     let status: number | null = null;
     let error: string | undefined;
+    const checked: string[] = [];
+    let selectorsOk = false;
+    let selectorError: string | undefined;
 
     try {
-      const res = await fetch(`${BASE_URL}/robots.txt`, {
-        method: "GET",
-        headers: { "User-Agent": `todostuslibros-cli/${CLI_VERSION}` },
-      });
+      const res = await this.http.fetchHtml(`${BASE_URL}/`, { ttlMs: DEFAULT_CACHE_HTML_MS });
       status = res.status;
-      connOk = res.ok;
+      connOk = res.status >= 200 && res.status < 400;
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
+      if (err instanceof CliError && err.statusCode) status = err.statusCode;
     }
 
     const latencyMs = Date.now() - start;
-    const cache = await this.http.checkCacheStatus();
+
+    if (connOk) {
+      try {
+        const searchUrl = `${BASE_URL}/busquedas?keyword=${encodeURIComponent("don quijote")}`;
+        const searchRes = await this.http.fetchHtml(searchUrl, { ttlMs: DEFAULT_CACHE_HTML_MS });
+        const $search = cheerio.load(searchRes.html);
+        checked.push(SEARCH_SELECTORS.bookItem, SEARCH_SELECTORS.resultCount);
+        const hasSearchMarkup =
+          $search(SEARCH_SELECTORS.bookItem).length > 0 ||
+          Boolean(cleanText($search(SEARCH_SELECTORS.resultCount).first().text()));
+        if (!hasSearchMarkup) {
+          throw new CliError("PARSE_ERROR", "Search selectors did not match the live TodosTusLibros markup.");
+        }
+
+        const storesUrl = `${BASE_URL}/librerias?province_id=30`;
+        const storesRes = await this.http.fetchHtml(storesUrl, { ttlMs: DEFAULT_CACHE_HTML_MS });
+        const $stores = cheerio.load(storesRes.html);
+        checked.push(BOOKSTORE_SELECTORS.card, BOOKSTORE_SELECTORS.pageTitle);
+        const hasStoreMarkup =
+          $stores(BOOKSTORE_SELECTORS.card).length > 0 ||
+          Boolean(cleanText($stores(BOOKSTORE_SELECTORS.pageTitle).first().text()));
+        if (!hasStoreMarkup) {
+          throw new CliError("PARSE_ERROR", "Bookstore selectors did not match the live TodosTusLibros markup.");
+        }
+        selectorsOk = true;
+      } catch (err) {
+        selectorError = err instanceof Error ? err.message : String(err);
+      }
+    } else {
+      selectorError = "Skipped selector checks because connectivity failed.";
+    }
 
     return {
-      ok: connOk && cache.writable,
-      version: CLI_VERSION,
-      nodeVersion: process.version,
-      source: "todostuslibros",
-      baseUrl: BASE_URL,
+      source: SOURCE_ID,
+      ok: connOk && selectorsOk,
+      homepage: BASE_URL,
       connectivity: {
         ok: connOk,
         status,
         latencyMs,
         ...(error ? { error } : {}),
       },
-      cache,
-      rateLimitMs: this.http.rateLimitMs,
+      selectors: {
+        ok: selectorsOk,
+        checked,
+        ...(selectorError ? { error: selectorError } : {}),
+      },
     };
   }
 }
+
+export const todostuslibrosAdapter = new TodosTusLibrosAdapter();
+

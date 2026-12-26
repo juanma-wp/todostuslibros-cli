@@ -5,12 +5,11 @@ import { join } from "node:path";
 import { CliError } from "./types.js";
 
 export const CLI_VERSION = "0.1.0";
-export const BASE_URL = "https://www.todostuslibros.com";
-export const USER_AGENT = `todostuslibros-cli/${CLI_VERSION} (+https://github.com/juanma-wp/todostuslibros-cli)`;
+export const USER_AGENT = `localbook/${CLI_VERSION} (+https://github.com/juanmaguitar/localbook)`;
 export const MIN_RATE_LIMIT_MS = 1000;
 
-export const DEFAULT_TTL_HTML_MS = 60 * 60 * 1000; // 1 hour
-export const DEFAULT_TTL_STOCK_MS = 15 * 60 * 1000; // 15 minutes
+export const DEFAULT_CACHE_HTML_MS = 60 * 60 * 1000; // 1 hour
+export const DEFAULT_CACHE_STOCK_MS = 15 * 60 * 1000; // 15 minutes
 
 export interface HttpClientOptions {
   cacheDir?: string;
@@ -39,6 +38,14 @@ interface CacheEnvelope<T> {
   payload: T;
 }
 
+export function defaultCacheDir(): string {
+  const override = process.env.LOCALBOOK_CACHE_DIR;
+  if (override) return override;
+  const xdg = process.env.XDG_CACHE_HOME;
+  if (xdg) return join(xdg, "localbook");
+  return join(homedir(), ".cache", "localbook");
+}
+
 export class PoliteHttpClient {
   public readonly cacheDir: string;
   public readonly rateLimitMs: number;
@@ -46,10 +53,12 @@ export class PoliteHttpClient {
   private lastRequestAt = 0;
 
   constructor(options: HttpClientOptions = {}) {
-    const envCache = process.env.TTL_CACHE_DIR;
-    this.cacheDir = options.cacheDir || envCache || join(homedir(), ".cache", "todostuslibros-cli");
+    const envCache = process.env.LOCALBOOK_CACHE_DIR;
+    this.cacheDir = options.cacheDir || envCache || defaultCacheDir();
 
-    const envRate = process.env.TTL_RATE_LIMIT_MS ? Number(process.env.TTL_RATE_LIMIT_MS) : undefined;
+    const envRate = process.env.LOCALBOOK_RATE_LIMIT_MS
+      ? Number(process.env.LOCALBOOK_RATE_LIMIT_MS)
+      : undefined;
     const requestedRate = options.rateLimitMs ?? (Number.isFinite(envRate) ? envRate! : MIN_RATE_LIMIT_MS);
     this.rateLimitMs = Math.max(MIN_RATE_LIMIT_MS, requestedRate);
 
@@ -153,14 +162,14 @@ export class PoliteHttpClient {
 
       const html = await res.text();
       if (!res.ok) {
-        throw new CliError("HTTP_ERROR", `Error HTTP ${res.status} al consultar ${url}`, {
+        throw new CliError("HTTP_ERROR", `HTTP ${res.status} while fetching ${url}`, {
           statusCode: res.status,
           details: { url },
         });
       }
 
       const payload = { html, finalUrl: res.url || url, status: res.status };
-      await this.writeCache(cacheKey, payload, options.ttlMs ?? DEFAULT_TTL_HTML_MS);
+      await this.writeCache(cacheKey, payload, options.ttlMs ?? DEFAULT_CACHE_HTML_MS);
 
       return {
         ...payload,
@@ -172,7 +181,7 @@ export class PoliteHttpClient {
       if (err instanceof CliError) throw err;
       throw new CliError(
         "NETWORK_ERROR",
-        `No se pudo conectar con ${url}: ${err instanceof Error ? err.message : String(err)}`,
+        `Could not connect to ${url}: ${err instanceof Error ? err.message : String(err)}`,
         { cause: err, details: { url } }
       );
     } finally {
@@ -199,7 +208,7 @@ export class PoliteHttpClient {
 
     const session = await options.getSession();
     if (!session.csrfToken) {
-      throw new CliError("CSRF_ERROR", "No se encontró el token CSRF en la página del libro.");
+      throw new CliError("CSRF_ERROR", "CSRF token was not found on the book page.");
     }
 
     await this.waitForRateLimit();
@@ -226,7 +235,7 @@ export class PoliteHttpClient {
 
       const text = await res.text();
       if (!res.ok) {
-        throw new CliError("HTTP_ERROR", `Error HTTP ${res.status} al consultar ${url}`, {
+        throw new CliError("HTTP_ERROR", `HTTP ${res.status} while fetching ${url}`, {
           statusCode: res.status,
           details: { url, bodyPreview: text.slice(0, 200) },
         });
@@ -236,19 +245,19 @@ export class PoliteHttpClient {
       try {
         data = JSON.parse(text) as T;
       } catch (parseErr) {
-        throw new CliError("PARSE_ERROR", `Respuesta JSON inválida desde ${url}`, {
+        throw new CliError("PARSE_ERROR", `Invalid JSON response from ${url}`, {
           cause: parseErr,
         });
       }
 
       const payload = { data, status: res.status };
-      await this.writeCache(options.cacheKey, payload, options.ttlMs ?? DEFAULT_TTL_STOCK_MS);
+      await this.writeCache(options.cacheKey, payload, options.ttlMs ?? DEFAULT_CACHE_STOCK_MS);
       return { ...payload, fromCache: false };
     } catch (err) {
       if (err instanceof CliError) throw err;
       throw new CliError(
         "NETWORK_ERROR",
-        `Error de red al consultar ${url}: ${err instanceof Error ? err.message : String(err)}`,
+        `Network error while fetching ${url}: ${err instanceof Error ? err.message : String(err)}`,
         { cause: err, details: { url } }
       );
     } finally {

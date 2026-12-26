@@ -1,117 +1,137 @@
-# todostuslibros-cli (`ttl`)
+# localbook
 
-CLI open source y *agent-friendly* para consultar libros, fichas por ISBN, disponibilidad en librerías físicas y directorio de librerías independientes en [TodosTusLibros.com](https://www.todostuslibros.com/).
+CLI and stdio MCP server that help AI agents locate books in local (physical, independent) bookstores. Sources are pluggable adapters. [TodosTusLibros](https://www.todostuslibros.com/) (Spain) is the first adapter.
 
-> **Aviso importante:** Este proyecto es una herramienta independiente de código abierto y **no está afiliado ni respaldado por CEGAL ni por TodosTusLibros.com**. Funciona únicamente en **modo local y de solo lectura**, con caché en disco y pausa obligatoria (≥ 1 s) entre peticiones en vivo. No automatiza inicios de sesión, carritos ni pagos: siempre devuelve el enlace directo para comprar o reservar en la librería independiente.
+> **Independent project:** localbook is not affiliated with CEGAL, TodosTusLibros.com, or any bookstore. It runs locally in **read-only** mode, with disk cache and a mandatory pause (≥ 1 s) between live requests. It never logs in, fills a cart, or checks out: results include the bookstore or book URL so a person can buy or reserve.
 
-## Características
+## Features
 
-- **Solo lectura y uso responsable:** User-Agent identificable, rate limit obligatorio (≥ 1000 ms entre peticiones en vivo) y caché local en `~/.cache/todostuslibros-cli` (1 h para fichas/búsquedas/librerías, 15 min para stock).
-- **Pensada para humanos y agentes de IA:** salida legible por defecto y contrato JSON determinista con `--json` (incluyendo errores estructurados por `stderr`).
-- **Incluye capa para agentes:** runbook en texto plano (`AI.txt`) y skill instalable (`skills/todostuslibros/SKILL.md`).
-- **Servidor MCP stdio (`ttl-mcp`):** expone 5 herramientas de solo lectura — `search_books`, `get_book_by_isbn`, `check_book_stock`, `find_bookstores` y `doctor`.
-- **HTTP plano puro:** rápida, sin navegador headless ni dependencias pesadas.
+- **Read-only and polite:** identifiable User-Agent, ≥ 1000 ms between live requests, cache in `~/.cache/localbook` (or `$XDG_CACHE_HOME/localbook`). HTML/search/bookstore listings cache for 1 h; stock caches for 15 min.
+- **Human and agent friendly:** readable output by default, deterministic `--json` on stdout, structured errors on stderr.
+- **Agent layer:** plain-text runbook in [`AI.txt`](./AI.txt) and skill [`skills/localbook/SKILL.md`](./skills/localbook/SKILL.md).
+- **MCP stdio (`localbook-mcp` or `localbook mcp`):** `search_books`, `get_book_by_isbn`, `check_book_stock`, `find_bookstores`, `list_sources`, `doctor`.
+- **Adapter architecture:** `--source all` fans out to every adapter that supports the command. A failing source does not hide results from others.
 
-## Instalación y desarrollo local
+## Install and local development
 
-Requisitos: **Node.js >= 20**.
+Requires **Node.js >= 20**.
 
 ```bash
 npm install
 npm run build
 ```
 
-Ejecutar sin instalar globalmente:
+Run without a global install:
 
 ```bash
 node dist/cli.js doctor
-# o en modo desarrollo:
-npm run dev -- isbn 9788420412146
+# or in development:
+npm run dev -- isbn 9788420412146 --json
 ```
 
-O enlazar los comandos `ttl` y `ttl-mcp` en local:
+Link `localbook` and `localbook-mcp`:
 
 ```bash
 npm link
-ttl --help
-ttl-mcp
+localbook --help
+localbook-mcp
 ```
 
-## Comandos
+## Commands
 
-### `ttl search "<consulta>"`
-Busca libros por título, autor o palabras clave.
+Default `--source` is `all`. Unknown ids fail with `UNKNOWN_SOURCE` and list valid ids.
+
+### `localbook search <query>`
 
 ```bash
-ttl search "don quijote" --limit 5
-ttl search "don quijote" --limit 5 --json
+localbook search "don quijote" --limit 5
+localbook search "don quijote" --source todostuslibros --json
 ```
 
-### `ttl isbn <isbn>`
-Muestra la ficha completa de un libro (normaliza guiones y espacios automáticamente).
+### `localbook isbn <isbn>`
+
+Hyphens and spaces are normalized.
 
 ```bash
-ttl isbn 9788420412146
-ttl isbn 978-84-204-1214-6 --json
+localbook isbn 9788420412146 --json
+localbook isbn 978-84-204-1214-6 --source all --json
 ```
 
-### `ttl stock <isbn> --cp <codigo_postal>`
-Consulta la disponibilidad real en librerías independientes. Con `--cp`, ordena automáticamente por proximidad (`exact_cp` → `same_area` → `same_province`) y prioriza **Disponible hoy** sobre **Disponible en 2-3 días**.
+### `localbook stock <isbn> --postal-code <cp>`
+
+`--cp` is an alias for `--postal-code`. `--strict-cp` is an alias for `--strict-postal-code`. With a Spanish postal code, TodosTusLibros ranks `exact_cp`, then `same_area`, then `same_province`, and prefers available today over available in 2-3 days.
 
 ```bash
-ttl stock 9788420412146 --cp 30001
-ttl stock 9788420412146 --cp 30001 --json
-ttl stock 9788420412146 --cp 30007 --strict-cp --json
-ttl stock 9788420412146 --ciudad "Cartagena" --json
+localbook stock 9788420412146 --postal-code 30001 --json
+localbook stock 9788420412146 --cp 30001 --json
+localbook stock 9788420412146 --cp 30007 --strict-cp --json
 ```
 
-### `ttl librerias`
-Lista librerías independientes asociadas por código postal (mapeado a su provincia), provincia, ciudad o nombre.
+### `localbook bookstores --postal-code <cp> | --province <name>`
 
 ```bash
-ttl librerias --cp 30001
-ttl librerias --provincia "Murcia" --ciudad "Murcia" --json
-ttl librerias --query "Corelia" --json
+localbook bookstores --postal-code 30001 --json
+localbook bookstores --province "Murcia" --name "Corelia" --json
 ```
 
-### `ttl doctor`
-Comprueba conectividad con TodosTusLibros.com, permisos de caché local, rate limit y versión de Node.
+### `localbook sources`
 
 ```bash
-ttl doctor --json
+localbook sources --json
 ```
 
-## Variables de entorno
+### `localbook doctor`
 
-| Variable | Descripción | Valor por defecto |
+Per-source connectivity and selector checks, plus cache and rate-limit status.
+
+```bash
+localbook doctor --json
+localbook doctor --source todostuslibros --json
+```
+
+### `localbook mcp`
+
+Starts the same stdio MCP server as `localbook-mcp`.
+
+## Environment variables
+
+| Variable | Description | Default |
 | --- | --- | --- |
-| `TTL_CACHE_DIR` | Directorio de caché local en disco | `~/.cache/todostuslibros-cli` |
-| `TTL_RATE_LIMIT_MS` | Pausa mínima en ms entre peticiones en vivo (mínimo forzado: `1000`) | `1000` |
+| `XDG_CACHE_HOME` | Base cache directory; localbook uses `$XDG_CACHE_HOME/localbook` | `~/.cache` |
+| `LOCALBOOK_CACHE_DIR` | Override the full cache directory | `$XDG_CACHE_HOME/localbook` or `~/.cache/localbook` |
+| `LOCALBOOK_RATE_LIMIT_MS` | Minimum pause between live requests (forced minimum: `1000`) | `1000` |
 
-## Servidor MCP (`ttl-mcp`)
+## MCP server
 
-Tras `npm run build`, arranca el servidor MCP por stdio con `ttl-mcp` (o `node dist/mcp.js`). Herramientas de solo lectura:
+After `npm run build`, start the stdio server with `localbook-mcp`, `localbook mcp`, or `node dist/mcp.js`. Tools are read-only and accept an optional `source` argument (`all` by default):
 
-- `search_books` — busca libros por título, autor, palabras clave o ISBN
-- `get_book_by_isbn` — ficha completa de un libro
-- `check_book_stock` — disponibilidad en librerías físicas
-- `find_bookstores` — directorio de librerías independientes
-- `doctor` — conectividad, caché local y rate limit
+- `search_books`
+- `get_book_by_isbn`
+- `check_book_stock`
+- `find_bookstores`
+- `list_sources`
+- `doctor`
 
-## Uso con agentes de IA
+JSON results include `source` on books, stock entries, and bookstores. Fan-out responses include an `errors` array for sources that failed.
 
-- Consulta [`AI.txt`](./AI.txt) para el runbook completo en texto plano.
-- Instala la skill [`skills/todostuslibros/SKILL.md`](./skills/todostuslibros/SKILL.md) en tu agente compatible.
-- Conecta el servidor MCP stdio `ttl-mcp` para usar las 5 herramientas de solo lectura.
+## Adding a source adapter
+
+See [`CONTRIBUTING.md`](./CONTRIBUTING.md).
+
+## Agents
+
+- [`AI.txt`](./AI.txt) is the plain-text runbook.
+- Install [`skills/localbook/SKILL.md`](./skills/localbook/SKILL.md) in a compatible agent.
+- Connect `localbook-mcp` or `localbook mcp` for the six read-only tools.
 
 ## Tests
 
-Los tests unitarios validan los parsers offline contra fixtures HTML/JSON reales:
+Parser tests run offline against HTML/JSON fixtures:
 
 ```bash
 npm test
 ```
 
-## Licencia
+## License
 
 MIT

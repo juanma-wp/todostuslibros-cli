@@ -1,23 +1,27 @@
 {
-  "name": "todostuslibros-cli",
+  "name": "localbook",
   "version": "0.1.0",
-  "description": "CLI open source y agent-friendly (solo lectura) para consultar libros, disponibilidad en librerías independientes y directorio de librerías en TodosTusLibros.com",
+  "description": "Read-only CLI and MCP server that helps AI agents find books in local independent bookstores through pluggable source adapters",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/juanmaguitar/todostuslibros-cli.git"
+    "url": "git+https://github.com/juanmaguitar/localbook.git"
   },
-  "homepage": "https://github.com/juanmaguitar/todostuslibros-cli#readme",
+  "homepage": "https://github.com/juanmaguitar/localbook",
+  "bugs": {
+    "url": "https://github.com/juanmaguitar/localbook/issues"
+  },
   "bin": {
-    "ttl": "./dist/cli.js",
-    "ttl-mcp": "./dist/mcp.js"
+    "localbook": "./dist/cli.js",
+    "localbook-mcp": "./dist/mcp.js"
   },
   "files": [
     "dist",
     "AI.txt",
     "skills",
-    "README.md"
+    "README.md",
+    "CONTRIBUTING.md"
   ],
   "engines": {
     "node": ">=20.0.0"
@@ -29,13 +33,14 @@
     "dev": "tsx src/cli.ts"
   },
   "keywords": [
-    "todostuslibros",
-    "libros",
-    "librerias",
-    "cegal",
+    "localbook",
+    "bookstores",
+    "independent-bookstores",
+    "isbn",
     "cli",
+    "mcp",
     "ai-agents",
-    "isbn"
+    "todostuslibros"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

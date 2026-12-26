@@ -12,7 +12,7 @@ Antes de revisar lógica:
 
 ## Capa 2 — Contratos, seguridad y errores silenciosos
 
-- **`stdout` limpio** con `--json` y en MCP stdio (`ttl-mcp`). Nada de `console.log` fuera de `src/cli.ts`.
+- **`stdout` limpio** con `--json` y en MCP stdio (`localbook-mcp` / `localbook mcp`). Nada de `console.log` fuera de `src/cli.ts`.
 - **Errores CLI** siempre en `stderr`, con el mismo formato y código de salida distinto de cero.
 - **ISBN:** si la ficha no coincide con el ISBN pedido, no devolver otro libro. Usar `INVALID_ISBN` o `NOT_FOUND`.
 - **Selectores HTML rotos:** detectar el fallo (`PARSE_ERROR`) en lugar de devolver 0 resultados en silencio.
