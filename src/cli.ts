@@ -1,128 +1,191 @@
 #!/usr/bin/env node
 import { Command } from "commander";
-import { TodosTusLibrosAdapter } from "./adapters/todostuslibros.js";
 import { CLI_VERSION } from "./core/http.js";
+import {
+  checkBookStock,
+  findBookstores,
+  getBookByIsbn,
+  listSources,
+  runDoctor,
+  searchBooks,
+} from "./core/query.js";
+import { startMcpServer } from "./mcp-server.js";
 import {
   BookDetail,
   BookstoreSearchResult,
   CliError,
   DoctorReport,
+  IsbnLookupResult,
   SearchResult,
+  SourcesResult,
   StockResult,
 } from "./core/types.js";
 
-function formatEur(price: number | null, fallback?: string | null): string {
-  if (price !== null) return `${price.toFixed(2).replace(".", ",")} €`;
-  return fallback || "Precio no disponible";
+export function resolvePostalCode(opts: { postalCode?: string; cp?: string }): string | undefined {
+  return opts.postalCode ?? opts.cp;
+}
+
+export function resolveStrictPostalCode(opts: {
+  strictPostalCode?: boolean;
+  strictCp?: boolean;
+}): boolean {
+  return Boolean(opts.strictPostalCode || opts.strictCp);
+}
+
+function formatPrice(price: number | null, currency: string, fallback?: string | null): string {
+  if (price !== null) return `${price.toFixed(2)} ${currency}`;
+  return fallback || "Price unavailable";
 }
 
 function printSearchHuman(res: SearchResult): void {
-  console.log(`Resultados en TodosTusLibros para "${res.query}" (${res.count} mostrados${res.totalEstimate ? `, ~${res.totalEstimate} totales` : ""})${res.fromCache ? " [caché]" : ""}`);
+  console.log(
+    `Search results for "${res.query}" from ${res.source} (${res.count} shown${res.totalEstimate ? `, ~${res.totalEstimate} total` : ""})${res.fromCache ? " [cache]" : ""}`
+  );
   console.log("");
   if (res.results.length === 0) {
-    console.log("Sin resultados.");
-    return;
+    console.log("No results.");
+  } else {
+    for (const [idx, b] of res.results.entries()) {
+      const authors = b.authors.length ? b.authors.join(", ") : "Unknown author";
+      console.log(`${idx + 1}. ${b.title} [${b.source}]`);
+      console.log(`   Author: ${authors} | Publisher: ${b.publisher ?? "—"} | Price: ${formatPrice(b.price, b.currency, b.priceText)}`);
+      console.log(`   ISBN: ${b.isbnFormatted ?? b.isbn ?? "—"} | ${b.availability ?? "Availability unknown"}`);
+      console.log(`   URL: ${b.url}`);
+    }
   }
-  for (const [idx, b] of res.results.entries()) {
-    const authors = b.authors.length ? b.authors.join(", ") : "Autor desconocido";
-    console.log(`${idx + 1}. ${b.title}`);
-    console.log(`   Autor: ${authors} | Editorial: ${b.publisher ?? "—"} | Precio: ${formatEur(b.price, b.priceText)}`);
-    console.log(`   ISBN: ${b.isbnFormatted ?? b.isbn ?? "—"} | ${b.availability ?? "Disponibilidad desconocida"}`);
-    console.log(`   URL: ${b.url}`);
-  }
+  printSourceErrors(res.errors);
 }
 
-function printBookHuman(book: BookDetail, fromCache: boolean): void {
-  console.log(`${book.title}${fromCache ? " [caché]" : ""}`);
+function printBookHuman(result: IsbnLookupResult): void {
+  const books = result.books?.length ? result.books : [result.book];
+  for (const [index, book] of books.entries()) {
+    if (index > 0) console.log("");
+    printSingleBook(book, result.fromCache);
+  }
+  printSourceErrors(result.errors);
+}
+
+function printSingleBook(book: BookDetail, fromCache: boolean): void {
+  console.log(`${book.title}${fromCache ? " [cache]" : ""} [${book.source}]`);
   if (book.subtitle) console.log(book.subtitle);
   console.log("─".repeat(60));
-  console.log(`Autoría:       ${book.authors.join(", ") || "—"}`);
-  console.log(`Editorial:     ${book.publisher ?? "—"}${book.collection ? ` (${book.collection})` : ""}`);
+  console.log(`Authors:       ${book.authors.join(", ") || "—"}`);
+  console.log(`Publisher:     ${book.publisher ?? "—"}${book.collection ? ` (${book.collection})` : ""}`);
   console.log(`ISBN:          ${book.isbnFormatted ?? book.isbn}`);
-  console.log(`Precio:        ${formatEur(book.price, book.priceText)}`);
+  console.log(`Price:         ${formatPrice(book.price, book.currency, book.priceText)}`);
   console.log(
-    `Disponibilidad:${book.availability ? ` ${book.availability}` : " —"}${book.availableBookshopsCount !== null ? ` (${book.availableBookshopsCount} librerías)` : ""}`
+    `Availability:  ${book.availability ? `${book.availability}` : "—"}${book.availableBookshopsCount !== null ? ` (${book.availableBookshopsCount} bookstores)` : ""}`
   );
-  if (book.publicationDate) console.log(`Publicación:   ${book.publicationDate}`);
+  if (book.publicationDate) console.log(`Published:     ${book.publicationDate}`);
   if (book.pages || book.binding) {
-    console.log(`Edición:       ${[book.pages ? `${book.pages} págs.` : null, book.binding].filter(Boolean).join(" · ")}`);
+    console.log(`Edition:       ${[book.pages ? `${book.pages} pages` : null, book.binding].filter(Boolean).join(" · ")}`);
   }
-  if (book.language) console.log(`Idioma:        ${book.language}`);
-  if (book.categories.length) console.log(`Categorías:    ${book.categories.join(" | ")}`);
+  if (book.language) console.log(`Language:      ${book.language}`);
+  if (book.categories.length) console.log(`Categories:    ${book.categories.join(" | ")}`);
   if (book.synopsis) {
     const short = book.synopsis.length > 420 ? `${book.synopsis.slice(0, 420)}…` : book.synopsis;
-    console.log(`\nSinopsis:\n${short}`);
+    console.log(`\nSynopsis:\n${short}`);
   }
-  console.log(`\nComprar / Reservar: ${book.buyUrl}`);
+  console.log(`\nBuy / Reserve: ${book.buyUrl}`);
 }
 
 function printStockHuman(res: StockResult): void {
   const filterLabel = [
-    res.filters.cp ? `CP ${res.filters.cp}` : null,
-    res.filters.ciudad ? `ciudad "${res.filters.ciudad}"` : null,
-    res.filters.provincia ? `provincia "${res.filters.provincia}"` : null,
+    res.filters.postalCode ? `postal code ${res.filters.postalCode}` : null,
+    res.filters.city ? `city "${res.filters.city}"` : null,
+    res.filters.province ? `province "${res.filters.province}"` : null,
   ]
     .filter(Boolean)
     .join(", ");
 
   console.log(
-    `Disponibilidad de ${res.title ?? res.isbnFormatted} (${res.isbnFormatted})${res.fromCache ? " [caché]" : ""}`
+    `Availability of ${res.title ?? res.isbnFormatted} (${res.isbnFormatted}) from ${res.source}${res.fromCache ? " [cache]" : ""}`
   );
-  console.log(
-    `Filtro: ${filterLabel || "Toda España"} · Coincidencias: ${res.matchedCount} (de ${res.totalBookshopsSpain} librerías en España)`
-  );
+  console.log(`Filter: ${filterLabel || "All"} · Matches: ${res.matchedCount} (of ${res.totalBookshopsSpain} bookstores)`);
   console.log("");
 
   if (res.bookshops.length === 0) {
-    console.log("No se encontraron librerías con disponibilidad para ese filtro.");
-    console.log(`Ficha del libro: ${res.bookUrl}`);
-    return;
-  }
-
-  for (const [idx, shop] of res.bookshops.entries()) {
-    const loc = [shop.address, shop.postalCode, shop.city, shop.province].filter(Boolean).join(", ");
-    console.log(`${idx + 1}. ${shop.name} — ${shop.availabilityLabel} [${shop.matchLevel}]`);
-    console.log(`   Dirección: ${loc || "—"}`);
-    if (shop.phone || shop.website) {
-      console.log(`   Contacto:  ${[shop.phone, shop.website].filter(Boolean).join(" | ")}`);
+    console.log("No bookstores with availability matched that filter.");
+    console.log(`Book page: ${res.bookUrl}`);
+  } else {
+    for (const [idx, shop] of res.bookshops.entries()) {
+      const loc = [shop.address, shop.postalCode, shop.city, shop.province].filter(Boolean).join(", ");
+      console.log(`${idx + 1}. ${shop.name} — ${shop.availabilityLabel} [${shop.matchLevel}] [${shop.source}]`);
+      console.log(`   Address: ${loc || "—"}`);
+      if (shop.phone || shop.website) {
+        console.log(`   Contact: ${[shop.phone, shop.website].filter(Boolean).join(" | ")}`);
+      }
+      const flags = [
+        shop.allowsReservation ? "Online reservation" : null,
+        shop.supportsOnlineSale ? "Online sale" : null,
+        shop.onVacation ? "On vacation" : null,
+      ].filter(Boolean);
+      if (flags.length) console.log(`   Options: ${flags.join(" · ")}`);
     }
-    const flags = [
-      shop.allowsReservation ? "Reserva online" : null,
-      shop.supportsOnlineSale ? "Venta online" : null,
-      shop.onVacation ? "De vacaciones" : null,
-    ].filter(Boolean);
-    if (flags.length) console.log(`   Opciones:  ${flags.join(" · ")}`);
+    console.log(`\nReserve / Buy on the book page: ${res.bookUrl}`);
   }
-  console.log(`\nReservar / Comprar en la ficha: ${res.bookUrl}`);
+  printSourceErrors(res.errors);
 }
 
 function printBookstoresHuman(res: BookstoreSearchResult): void {
-  console.log(`${res.pageTitle ?? "Librerías en TodosTusLibros"} (${res.count} mostradas)${res.fromCache ? " [caché]" : ""}`);
-  if (res.filters.cp) {
-    console.log(`Nota: filtrado por provincia del CP ${res.filters.cp} (${res.filters.provincia ?? "—"}).`);
+  console.log(`${res.pageTitle ?? "Bookstores"} from ${res.source} (${res.count} shown)${res.fromCache ? " [cache]" : ""}`);
+  if (res.filters.postalCode) {
+    console.log(`Note: filtered by province of postal code ${res.filters.postalCode} (${res.filters.province ?? "—"}).`);
   }
   console.log("");
   if (res.bookstores.length === 0) {
-    console.log("No se encontraron librerías con ese filtro.");
-    return;
+    console.log("No bookstores matched that filter.");
+  } else {
+    for (const [idx, shop] of res.bookstores.entries()) {
+      console.log(`${idx + 1}. ${shop.name} [${shop.source}]`);
+      console.log(`   ${shop.fullAddress ?? "Address unavailable"}`);
+      console.log(`   ${shop.url}`);
+    }
   }
-  for (const [idx, shop] of res.bookstores.entries()) {
-    console.log(`${idx + 1}. ${shop.name}`);
-    console.log(`   ${shop.fullAddress ?? "Dirección no disponible"}`);
-    console.log(`   ${shop.url}`);
+  printSourceErrors(res.errors);
+}
+
+function printSourcesHuman(res: SourcesResult): void {
+  console.log(`Registered sources (${res.count})`);
+  console.log("");
+  for (const source of res.sources) {
+    const caps = Object.entries(source.capabilities)
+      .filter(([, enabled]) => enabled)
+      .map(([name]) => name)
+      .join(", ");
+    console.log(`${source.id} — ${source.name}`);
+    console.log(`   Countries: ${source.countries.join(", ") || "—"}`);
+    console.log(`   Homepage:  ${source.homepage}`);
+    console.log(`   Capabilities: ${caps || "—"}`);
   }
 }
 
 function printDoctorHuman(report: DoctorReport): void {
-  console.log(`todostuslibros-cli v${report.version} (Node ${report.nodeVersion})`);
-  console.log(`Estado general: ${report.ok ? "OK" : "ERROR"}`);
+  console.log(`localbook v${report.version} (Node ${report.nodeVersion})`);
+  console.log(`Overall: ${report.ok ? "OK" : "ERROR"}`);
   console.log(
-    `Conectividad:   ${report.connectivity.ok ? "OK" : "FALLO"} (HTTP ${report.connectivity.status ?? "—"}, ${report.connectivity.latencyMs} ms)`
+    `Local cache: ${report.cache.writable ? "OK" : "NOT WRITABLE"} (${report.cache.dir}, ${report.cache.entries} entries)`
   );
-  console.log(
-    `Caché local:    ${report.cache.writable ? "OK" : "NO ESCRIBIBLE"} (${report.cache.dir}, ${report.cache.entries} entradas)`
-  );
-  console.log(`Rate limit:     ${report.rateLimitMs} ms entre peticiones en vivo`);
+  console.log(`Rate limit: ${report.rateLimitMs} ms between live requests`);
+  for (const source of report.sources) {
+    console.log("");
+    console.log(`Source ${source.source}: ${source.ok ? "OK" : "ERROR"}`);
+    console.log(
+      `   Connectivity: ${source.connectivity.ok ? "OK" : "FAIL"} (HTTP ${source.connectivity.status ?? "—"}, ${source.connectivity.latencyMs} ms)`
+    );
+    console.log(`   Selectors:    ${source.selectors.ok ? "OK" : "FAIL"}`);
+    if (source.connectivity.error) console.log(`   Connectivity error: ${source.connectivity.error}`);
+    if (source.selectors.error) console.log(`   Selector error: ${source.selectors.error}`);
+  }
+  printSourceErrors(report.errors);
+}
+
+function printSourceErrors(errors: { source: string; error: { code: string; message: string } }[] | undefined): void {
+  if (!errors?.length) return;
+  console.error("");
+  for (const item of errors) {
+    console.error(`Source ${item.source} failed [${item.error.code}]: ${item.error.message}`);
+  }
 }
 
 function handleError(err: unknown, asJson: boolean): never {
@@ -139,27 +202,35 @@ function handleError(err: unknown, asJson: boolean): never {
   process.exit(1);
 }
 
+function parseLimit(raw: string): number {
+  const limit = Number.parseInt(raw, 10);
+  if (!Number.isFinite(limit) || limit < 1) {
+    throw new CliError("INVALID_ARGUMENT", `Invalid --limit value: "${raw}".`);
+  }
+  return limit;
+}
+
 const program = new Command();
-const adapter = new TodosTusLibrosAdapter();
 
 program
-  .name("ttl")
-  .description("CLI agent-friendly (solo lectura) para TodosTusLibros.com")
+  .name("localbook")
+  .description("Read-only CLI for finding books in local independent bookstores")
   .version(CLI_VERSION);
 
 program
   .command("search <query>")
-  .description("Buscar libros por título, autor o palabras clave")
-  .option("-l, --limit <n>", "Número máximo de resultados (1-50)", "10")
-  .option("--json", "Salida en JSON estructurado", false)
-  .option("--no-cache", "Ignorar la caché local en disco")
-  .action(async (query: string, opts: { limit: string; json: boolean; cache: boolean }) => {
+  .description("Search books by title, author, or keywords")
+  .option("-s, --source <id|all>", "Source adapter id, or all", "all")
+  .option("-l, --limit <n>", "Maximum number of results (1-50)", "10")
+  .option("--json", "Structured JSON output", false)
+  .option("--no-cache", "Ignore the local disk cache")
+  .action(async (query: string, opts: { source: string; limit: string; json: boolean; cache: boolean }) => {
     try {
-      const limit = Number.parseInt(opts.limit, 10);
-      if (!Number.isFinite(limit) || limit < 1) {
-        throw new CliError("INVALID_ARGUMENT", `Valor inválido para --limit: "${opts.limit}".`);
-      }
-      const res = await adapter.search(query, { limit, noCache: !opts.cache });
+      const res = await searchBooks(query, {
+        source: opts.source,
+        limit: parseLimit(opts.limit),
+        noCache: !opts.cache,
+      });
       if (opts.json) {
         console.log(JSON.stringify(res, null, 2));
       } else {
@@ -172,16 +243,17 @@ program
 
 program
   .command("isbn <isbn>")
-  .description("Consultar la ficha completa de un libro por ISBN-10 o ISBN-13")
-  .option("--json", "Salida en JSON estructurado", false)
-  .option("--no-cache", "Ignorar la caché local en disco")
-  .action(async (isbn: string, opts: { json: boolean; cache: boolean }) => {
+  .description("Look up a full book record by ISBN-10 or ISBN-13")
+  .option("-s, --source <id|all>", "Source adapter id, or all", "all")
+  .option("--json", "Structured JSON output", false)
+  .option("--no-cache", "Ignore the local disk cache")
+  .action(async (isbn: string, opts: { source: string; json: boolean; cache: boolean }) => {
     try {
-      const { book, fromCache } = await adapter.getByIsbn(isbn, { noCache: !opts.cache });
+      const res = await getBookByIsbn(isbn, { source: opts.source, noCache: !opts.cache });
       if (opts.json) {
-        console.log(JSON.stringify({ source: "todostuslibros", fromCache, book }, null, 2));
+        console.log(JSON.stringify(res, null, 2));
       } else {
-        printBookHuman(book, fromCache);
+        printBookHuman(res);
       }
     } catch (err) {
       handleError(err, opts.json);
@@ -190,38 +262,45 @@ program
 
 program
   .command("stock <isbn>")
-  .description("Consultar disponibilidad de un libro en librerías independientes")
-  .option("--cp <codigo_postal>", "Código postal español de 5 dígitos (prioriza exacto, zona y provincia)")
-  .option("--ciudad <ciudad>", "Filtrar por localidad o ciudad")
-  .option("--provincia <provincia>", "Filtrar por provincia")
-  .option("--strict-cp", "Mostrar únicamente coincidencias exactas de código postal", false)
-  .option("-l, --limit <n>", "Número máximo de librerías a mostrar", "20")
-  .option("--json", "Salida en JSON estructurado", false)
-  .option("--no-cache", "Ignorar la caché local en disco")
+  .description("Check availability of a book in independent bookstores")
+  .option("--postal-code <cp>", "Postal code used to rank nearby bookstores")
+  .option("--cp <cp>", "Alias for --postal-code")
+  .option("--city <city>", "Filter by city or municipality")
+  .option("--province <province>", "Filter by province or region")
+  .option("--strict-postal-code", "Show only exact postal code matches", false)
+  .option("--strict-cp", "Alias for --strict-postal-code", false)
+  .option("-s, --source <id|all>", "Source adapter id, or all", "all")
+  .option("-l, --limit <n>", "Maximum number of bookstores to show", "20")
+  .option("--json", "Structured JSON output", false)
+  .option("--no-cache", "Ignore the local disk cache")
   .action(
     async (
       isbn: string,
       opts: {
+        postalCode?: string;
         cp?: string;
-        ciudad?: string;
-        provincia?: string;
+        city?: string;
+        province?: string;
+        strictPostalCode: boolean;
         strictCp: boolean;
+        source: string;
         limit: string;
         json: boolean;
         cache: boolean;
       }
     ) => {
       try {
-        const limit = Number.parseInt(opts.limit, 10);
-        if (!Number.isFinite(limit) || limit < 1) {
-          throw new CliError("INVALID_ARGUMENT", `Valor inválido para --limit: "${opts.limit}".`);
+        const postalCode = resolvePostalCode(opts);
+        if (!postalCode) {
+          throw new CliError("INVALID_ARGUMENT", "Provide --postal-code (or --cp).");
         }
-        const res = await adapter.getStock(isbn, {
-          cp: opts.cp,
-          ciudad: opts.ciudad,
-          provincia: opts.provincia,
-          strictCp: opts.strictCp,
-          limit,
+        const res = await checkBookStock(isbn, {
+          source: opts.source,
+          postalCode,
+          city: opts.city,
+          province: opts.province,
+          strictPostalCode: resolveStrictPostalCode(opts),
+          limit: parseLimit(opts.limit),
           noCache: !opts.cache,
         });
         if (opts.json) {
@@ -236,36 +315,41 @@ program
   );
 
 program
-  .command("librerias")
-  .description("Listar librerías independientes asociadas por código postal, provincia o ciudad")
-  .option("--cp <codigo_postal>", "Código postal de 5 dígitos (filtra por su provincia)")
-  .option("--ciudad <ciudad>", "Filtrar por localidad o ciudad")
-  .option("--provincia <provincia>", "Filtrar por provincia")
-  .option("-q, --query <nombre>", "Filtrar por nombre de la librería")
-  .option("-l, --limit <n>", "Número máximo de librerías a mostrar", "30")
-  .option("--json", "Salida en JSON estructurado", false)
-  .option("--no-cache", "Ignorar la caché local en disco")
+  .command("bookstores")
+  .description("List independent bookstores by postal code or province")
+  .option("--postal-code <cp>", "Postal code (resolved to a region by the source adapter)")
+  .option("--cp <cp>", "Alias for --postal-code")
+  .option("--province <name>", "Province or region name")
+  .option("--city <city>", "Filter by city or municipality")
+  .option("--name <q>", "Filter by bookstore name")
+  .option("-s, --source <id>", "Source adapter id, or all", "all")
+  .option("-l, --limit <n>", "Maximum number of bookstores to show", "30")
+  .option("--json", "Structured JSON output", false)
+  .option("--no-cache", "Ignore the local disk cache")
   .action(
     async (opts: {
+      postalCode?: string;
       cp?: string;
-      ciudad?: string;
-      provincia?: string;
-      query?: string;
+      province?: string;
+      city?: string;
+      name?: string;
+      source: string;
       limit: string;
       json: boolean;
       cache: boolean;
     }) => {
       try {
-        const limit = Number.parseInt(opts.limit, 10);
-        if (!Number.isFinite(limit) || limit < 1) {
-          throw new CliError("INVALID_ARGUMENT", `Valor inválido para --limit: "${opts.limit}".`);
+        const postalCode = resolvePostalCode(opts);
+        if (!postalCode && !opts.province) {
+          throw new CliError("INVALID_ARGUMENT", "Provide --postal-code (or --cp) or --province.");
         }
-        const res = await adapter.findBookstores({
-          cp: opts.cp,
-          ciudad: opts.ciudad,
-          provincia: opts.provincia,
-          query: opts.query,
-          limit,
+        const res = await findBookstores({
+          source: opts.source,
+          postalCode,
+          city: opts.city,
+          province: opts.province,
+          name: opts.name,
+          limit: parseLimit(opts.limit),
           noCache: !opts.cache,
         });
         if (opts.json) {
@@ -280,12 +364,30 @@ program
   );
 
 program
-  .command("doctor")
-  .description("Comprobar conectividad, caché local, rate limit y versión de Node")
-  .option("--json", "Salida en JSON estructurado", false)
-  .action(async (opts: { json: boolean }) => {
+  .command("sources")
+  .description("List registered source adapters")
+  .option("--json", "Structured JSON output", false)
+  .action((opts: { json: boolean }) => {
     try {
-      const report = await adapter.doctor();
+      const res = listSources();
+      if (opts.json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        printSourcesHuman(res);
+      }
+    } catch (err) {
+      handleError(err, opts.json);
+    }
+  });
+
+program
+  .command("doctor")
+  .description("Check per-source connectivity, selectors, local cache, and Node version")
+  .option("-s, --source <id|all>", "Source adapter id, or all", "all")
+  .option("--json", "Structured JSON output", false)
+  .action(async (opts: { source: string; json: boolean }) => {
+    try {
+      const report = await runDoctor({ source: opts.source });
       if (opts.json) {
         console.log(JSON.stringify(report, null, 2));
       } else {
@@ -294,6 +396,20 @@ program
       if (!report.ok) process.exit(1);
     } catch (err) {
       handleError(err, opts.json);
+    }
+  });
+
+program
+  .command("mcp")
+  .description("Start the stdio MCP server")
+  .action(async () => {
+    try {
+      await startMcpServer();
+    } catch (err) {
+      process.stderr.write(
+        `[localbook] Fatal MCP startup error: ${err instanceof Error ? err.stack ?? err.message : String(err)}\n`
+      );
+      process.exit(1);
     }
   });
 

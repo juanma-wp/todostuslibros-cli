@@ -7,9 +7,9 @@ import {
   findSearchResultByIsbn,
   parseSearchHtml,
   TodosTusLibrosAdapter,
-} from "../src/adapters/todostuslibros.js";
+} from "../src/adapters/todostuslibros/index.js";
 import { PoliteHttpClient } from "../src/core/http.js";
-import { isbnsEquivalent, normalizeIsbn, toIsbn13 } from "../src/core/provinces.js";
+import { isbnsEquivalent, normalizeIsbn, toIsbn13 } from "../src/core/isbn.js";
 import { CliError } from "../src/core/types.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -74,7 +74,7 @@ test("getByIsbn and getStock throw NOT_FOUND when search results contain a diffe
   await assert.rejects(() => adapter.getByIsbn("9788420412146"), (err: unknown) => {
     return err instanceof CliError && err.code === "NOT_FOUND";
   });
-  await assert.rejects(() => adapter.getStock("9788420412146", { cp: "30001" }), (err: unknown) => {
+  await assert.rejects(() => adapter.getStock("9788420412146", { postalCode: "30001" }), (err: unknown) => {
     return err instanceof CliError && err.code === "NOT_FOUND";
   });
   await assert.rejects(() => adapter.getByIsbn("9788420412140"), (err: unknown) => {

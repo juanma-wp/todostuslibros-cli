@@ -6,7 +6,8 @@ export type ErrorCode =
   | "HTTP_ERROR"
   | "PARSE_ERROR"
   | "CSRF_ERROR"
-  | "CACHE_ERROR";
+  | "CACHE_ERROR"
+  | "UNKNOWN_SOURCE";
 
 export class CliError extends Error {
   public readonly code: ErrorCode;
@@ -37,14 +38,25 @@ export class CliError extends Error {
   }
 }
 
+export interface SourceError {
+  source: string;
+  error: {
+    code: ErrorCode;
+    message: string;
+    statusCode?: number;
+    details?: Record<string, unknown>;
+  };
+}
+
 export interface Book {
+  source: string;
   title: string;
   authors: string[];
   publisher: string | null;
   isbn: string;
   isbnFormatted: string | null;
   price: number | null;
-  currency: "EUR";
+  currency: string;
   priceText: string | null;
   availability: string | null;
   coverUrl: string | null;
@@ -72,18 +84,20 @@ export interface BookDetail extends Book {
 }
 
 export interface SearchResult {
-  source: "todostuslibros";
+  source: string;
   query: string;
   totalEstimate: number | null;
   totalText: string | null;
   count: number;
   fromCache: boolean;
   results: Book[];
+  errors?: SourceError[];
 }
 
 export type StockMatchLevel = "exact_cp" | "same_area" | "same_province" | "city" | "province" | "all";
 
 export interface BookstoreStock {
+  source: string;
   bookshopId: number;
   sinliId: number;
   name: string;
@@ -110,24 +124,26 @@ export interface BookstoreStock {
 }
 
 export interface StockResult {
-  source: "todostuslibros";
+  source: string;
   isbn: string;
   isbnFormatted: string;
   title: string | null;
   bookUrl: string;
   filters: {
-    cp: string | null;
-    ciudad: string | null;
-    provincia: string | null;
-    strictCp: boolean;
+    postalCode: string | null;
+    city: string | null;
+    province: string | null;
+    strictPostalCode: boolean;
   };
   totalBookshopsSpain: number;
   matchedCount: number;
   fromCache: boolean;
   bookshops: BookstoreStock[];
+  errors?: SourceError[];
 }
 
 export interface Bookstore {
+  source: string;
   id: string | null;
   name: string;
   address: string | null;
@@ -138,36 +154,75 @@ export interface Bookstore {
 }
 
 export interface BookstoreSearchResult {
-  source: "todostuslibros";
+  source: string;
   filters: {
-    cp: string | null;
-    ciudad: string | null;
-    provincia: string | null;
+    postalCode: string | null;
+    city: string | null;
+    province: string | null;
     provinceId: number | null;
-    query: string | null;
+    name: string | null;
   };
   pageTitle: string | null;
   count: number;
   fromCache: boolean;
   bookstores: Bookstore[];
+  errors?: SourceError[];
 }
 
-export interface DoctorReport {
+export interface IsbnLookupResult {
+  source: string;
+  fromCache: boolean;
+  book: BookDetail;
+  books?: BookDetail[];
+  errors?: SourceError[];
+}
+
+export interface SourceInfo {
+  id: string;
+  name: string;
+  countries: string[];
+  homepage: string;
+  capabilities: {
+    search: boolean;
+    isbn: boolean;
+    stock: boolean;
+    bookstores: boolean;
+  };
+}
+
+export interface SourcesResult {
+  count: number;
+  sources: SourceInfo[];
+}
+
+export interface SourceDoctorReport {
+  source: string;
   ok: boolean;
-  version: string;
-  nodeVersion: string;
-  source: "todostuslibros";
-  baseUrl: string;
+  homepage: string;
   connectivity: {
     ok: boolean;
     status: number | null;
     latencyMs: number;
     error?: string;
   };
+  selectors: {
+    ok: boolean;
+    checked: string[];
+    error?: string;
+  };
+}
+
+export interface DoctorReport {
+  ok: boolean;
+  version: string;
+  nodeVersion: string;
+  source: string;
   cache: {
     dir: string;
     writable: boolean;
     entries: number;
   };
   rateLimitMs: number;
+  sources: SourceDoctorReport[];
+  errors?: SourceError[];
 }

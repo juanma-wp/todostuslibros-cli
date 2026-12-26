@@ -9,13 +9,13 @@ import {
   parseSearchHtml,
   parseStockResponse,
   RawStockItem,
-} from "../src/adapters/todostuslibros.js";
+} from "../src/adapters/todostuslibros/index.js";
 import {
   findProvinceByName,
   findProvinceByPostalCode,
-  normalizeIsbn,
   normalizePostalCode,
-} from "../src/core/provinces.js";
+} from "../src/adapters/todostuslibros/provinces.js";
+import { normalizeIsbn } from "../src/core/isbn.js";
 import { CliError } from "../src/core/types.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -53,6 +53,7 @@ test("parseSearchHtml extracts books, prices, ISBNs, and result count from real 
   assert.equal(res.count, 5);
   assert.equal(res.results.length, 5);
   assert.ok((res.totalEstimate ?? 0) > 10000);
+  assert.ok(res.results.every((book) => book.source === "todostuslibros"));
 
   const priced = res.results.find((b) => b.price !== null);
   assert.ok(priced, "expected at least one book with numeric price in first 5 results");
@@ -67,6 +68,7 @@ test("parseBookDetailHtml extracts full metadata from real Don Quijote RAE fixtu
     "https://www.todostuslibros.com/libros/don-quijote-de-la-mancha-edicion-conmemorativa-de-la-rae-y-la-asale_978-84-204-1214-6";
   const book = parseBookDetailHtml(html, url);
 
+  assert.equal(book.source, "todostuslibros");
   assert.match(book.title, /Don Quijote de la Mancha/i);
   assert.match(book.subtitle ?? "", /CENTENARIO CERVANTES/i);
   assert.deepEqual(book.authors, ["Miguel de Cervantes"]);
@@ -94,34 +96,36 @@ test("parseStockResponse filters and ranks Murcia bookstores by CP proximity and
     bookUrl: "https://www.todostuslibros.com/libros/don-quijote_978-84-204-1214-6",
   };
 
-  const res = parseStockResponse(raw, ctx, { cp: "30001" });
+  const res = parseStockResponse(raw, ctx, { postalCode: "30001" });
   assert.equal(res.totalBookshopsSpain, raw.length);
   assert.equal(res.matchedCount, 4);
   assert.equal(res.bookshops[0]?.postalCode, "30007");
   assert.equal(res.bookshops[0]?.matchLevel, "same_area");
+  assert.equal(res.bookshops[0]?.source, "todostuslibros");
   assert.match(res.bookshops[0]?.name ?? "", /Corelia/i);
   // Within same_province, available_today (Alcaraz Cómic) comes before available_2_3_days
   assert.equal(res.bookshops[1]?.availabilityStatus, "available_today");
   assert.match(res.bookshops[1]?.name ?? "", /Alcaraz/i);
   assert.ok(res.bookshops[1]?.website?.startsWith("https://"));
 
-  const strict = parseStockResponse(raw, ctx, { cp: "30001", strictCp: true });
+  const strict = parseStockResponse(raw, ctx, { postalCode: "30001", strictPostalCode: true });
   assert.equal(strict.matchedCount, 0);
 
-  const exact = parseStockResponse(raw, ctx, { cp: "30007", strictCp: true });
+  const exact = parseStockResponse(raw, ctx, { postalCode: "30007", strictPostalCode: true });
   assert.equal(exact.matchedCount, 1);
   assert.equal(exact.bookshops[0]?.matchLevel, "exact_cp");
 });
 
 test("parseBookstoresHtml extracts Murcia bookstores and supports city filtering", () => {
   const html = fixture("bookstores-murcia.html");
-  const all = parseBookstoresHtml(html, { cp: "30001", provincia: "Murcia", provinceId: 30 });
+  const all = parseBookstoresHtml(html, { postalCode: "30001", province: "Murcia", provinceId: 30 });
   assert.equal(all.count, 10);
   assert.match(all.pageTitle ?? "", /Murcia/i);
   assert.ok(all.bookstores.some((b) => /Corelia/i.test(b.name)));
+  assert.ok(all.bookstores.every((b) => b.source === "todostuslibros"));
   assert.ok(all.bookstores.every((b) => b.url.startsWith("https://www.todostuslibros.com/libreria/")));
 
-  const cartagena = parseBookstoresHtml(html, { ciudad: "Cartagena", provincia: "Murcia", provinceId: 30 });
+  const cartagena = parseBookstoresHtml(html, { city: "Cartagena", province: "Murcia", provinceId: 30 });
   assert.ok(cartagena.count >= 1);
   assert.ok(cartagena.bookstores.every((b) => /cartagena/i.test(b.city ?? "")));
 });
